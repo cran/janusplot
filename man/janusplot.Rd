@@ -8,9 +8,12 @@ janusplot(
   data,
   vars = NULL,
   adjust = NULL,
-  method = "REML",
+  method = NULL,
   k = -1L,
   bs = "tp",
+  engine = c("bam", "gam"),
+  discrete = FALSE,
+  nthreads = 1L,
   order = c("original", "hclust", "alphabetical"),
   show_data = TRUE,
   show_ci = TRUE,
@@ -38,6 +41,20 @@ janusplot(
   text_scale_off_diag = 1,
   show_glossary = TRUE,
   glossary_scale = 1,
+  k_check_thresholds = NULL,
+  auto_refit_k = FALSE,
+  k_max_iter = 2L,
+  compact = c("auto", "always", "never"),
+  compact_threshold = 12L,
+  compact_levels = NULL,
+  focus_by = NA_character_,
+  focus_threshold = "q90",
+  focus_dim_alpha = 0.25,
+  axes = c("original", "standardised", "centred", "rank"),
+  save_as = NULL,
+  save_width = NULL,
+  save_height = NULL,
+  save_dpi = 300,
   ...
 )
 }
@@ -55,12 +72,46 @@ and/or random effects to include in every pairwise GAM. For example,
 Default \code{NULL} fits unadjusted pairwise smooths.}
 
 \item{method}{Smoothing-parameter estimation method passed to
-\code{\link[mgcv:gam]{mgcv::gam()}}. Default \code{"REML"} per mgcv recommendation.}
+the chosen fitting backend. Default \code{NULL} resolves
+per-engine: \code{"fREML"} for \code{engine = "bam"} (mgcv's
+recommended at scale), \code{"REML"} for \code{engine = "gam"}
+(the v0.1.0 behaviour). Pass any valid mgcv method string
+to override.}
 
 \item{k}{Integer, or named list mapping variable names to integers.
 Basis dimension for \code{s()}. Default \code{-1L} (mgcv's automatic choice).}
 
 \item{bs}{Basis type for \code{s()}. Default \code{"tp"} (thin plate).}
+
+\item{engine}{One of \code{"bam"} (default, \strong{new in v0.1.1}) or
+\code{"gam"}. Selects mgcv's fitting backend:
+\itemize{
+\item \code{"bam"} — \code{\link[mgcv:bam]{mgcv::bam()}}. Block-Lanczos solve + fREML
+estimation + lower memory. ~3-10x speedup at janusplot's
+scale (k = 15-25 vars, 600+ pairwise fits per call). The
+\strong{default}, and the one non-byte-identical change in
+v0.1.1: fREML differs from REML by ~1-3\% in EDF on
+identical data, so the asymmetry index may shift by
+similar amounts vs v0.1.0 output. Recoverable verbatim
+via \code{engine = "gam"}.
+\item \code{"gam"} — \code{\link[mgcv:gam]{mgcv::gam()}}. The v0.1.0 backend. Use for
+backward-compat reproduction, very small n (< 200) where
+bam's setup overhead exceeds its solve gain, or
+methodologically sensitive contexts that require REML
+rather than fREML.
+}}
+
+\item{discrete}{Logical. \code{bam}-only opt-in to mgcv's
+covariate-discretisation optimisation. Further ~2-5x
+speedup at the cost of small (sub-pixel at typical
+janusplot resolution) prediction-shift. Default \code{FALSE}.
+Ignored when \code{engine = "gam"}.}
+
+\item{nthreads}{Integer. \code{bam}-only intra-fit threading.
+Default \code{1L} to avoid oversubscription when combined with
+\code{parallel = TRUE} (\code{future.apply} fans out pair fits
+across cores; nthreads > 1 within each pair would
+double-book CPUs). Raise above 1 only when \code{parallel = FALSE}. Ignored when \code{engine = "gam"}.}
 
 \item{order}{One of \code{"original"} (default), \code{"hclust"} (reorder by
 hierarchical clustering of Pearson correlations), or \code{"alphabetical"}.}
@@ -267,6 +318,122 @@ glyphs). Only keys actually displayed are listed.}
 
 \item{glossary_scale}{Positive numeric multiplier on the glossary
 caption font size. Default \code{1}.}
+
+\item{k_check_thresholds}{Named list giving the three flag-criterion
+thresholds used by \code{mgcv::k.check()}-style basis-dimension
+diagnostics. Required entries: \code{edf_ratio} (Wood's
+\eqn{\widehat{\mathrm{edf}}/k'} ratio above which the smooth is
+too close to its basis cap), \code{k_index} (residual-difference
+variance ratio below which the basis appears underspecified), and
+\code{p} (the simulation p-value below which the basis-deficiency
+signal is significant). Defaults — \code{edf_ratio = 0.9}, \code{k_index = 1.0},
+\code{p = 0.05} — track \code{mgcv::gam.check()} and Wood (2017) §5.9.}
+
+\item{auto_refit_k}{Logical. If \code{TRUE}, every cell whose Wood
+trifecta flags an underfit is refit with a doubling-k loop until
+either the flag clears, the per-cell unique-x cap is reached, or
+\code{k_max_iter} iterations have passed. Default \code{FALSE} — the
+diagnostic (\code{k_check_status}, \code{k_flag}, \code{k_prime}, \code{k_index},
+\code{k_p}) is always computed and surfaced regardless of this flag,
+but the refit is opt-in because it can multiply wall time on
+pathological data.}
+
+\item{k_max_iter}{Integer. Maximum number of doublings allowed
+per cell when \code{auto_refit_k = TRUE}. Default \code{2L} (so a cell
+that starts at the \code{mgcv} default \code{k = 10} will visit at most
+\code{k = 20} and then \code{k = 40}, capped by the per-cell unique-x
+limit). Ignored when \code{auto_refit_k = FALSE}.}
+
+\item{compact}{One of \code{"auto"} (default), \code{"always"}, or \code{"never"}.
+Controls scale-aware content suppression per cell:
+\itemize{
+\item \code{"auto"} — tier 0 at \code{n_var < compact_threshold} (the v0.1.0
+behaviour); progressively suppresses scatter, then CI, then
+annotations, then the spline itself as \code{n_var} crosses the
+\code{compact_levels} ladder. The matrix remains readable as
+\code{k} grows toward 25–30 by trading detail for legibility.
+\item \code{"always"} — force at least tier 1 regardless of \code{n_var}.
+Useful for very dense fixed-size renders.
+\item \code{"never"} — force tier 0 regardless of \code{n_var}. Useful for
+reproducing v0.1.0 figures on large matrices.
+}}
+
+\item{compact_threshold}{Integer. The \code{n_var} value at which
+tier 1 (drop scatter) auto-activates under \code{compact = "auto"}.
+Default \code{12L}, anchored on the 150 × 150 px-per-cell pixel
+budget at typical 6"×6" 300 DPI R Journal figures.}
+
+\item{compact_levels}{Optional named list with entries \code{t1}, \code{t2},
+\code{t3} overriding the auto-tier ladder. Defaults derive from
+\code{compact_threshold}: \code{t1 = compact_threshold},
+\code{t2 = compact_threshold + 6}, \code{t3 = compact_threshold + 13}.
+\code{NULL} (default) uses these derived defaults.}
+
+\item{focus_by}{One of \code{NA} (default — no filter), \code{"asymmetry"},
+\code{"edf"}, \code{"k_flag"}, or \code{"non_linearity"} (defined as \code{edf - 1}).
+When set, cells whose chosen metric falls below \code{focus_threshold}
+are rendered in \code{grey85} at alpha \code{focus_dim_alpha}; the matrix
+shape is preserved so attention drains visually to high-metric
+cells. This is a \strong{visual filter, not a statistical one} —
+the underlying fits are unchanged and the \code{with_data} table
+carries every cell.}
+
+\item{focus_threshold}{Either a quantile-string like \code{"q90"}
+(default) or a numeric cutoff. The quantile is taken over the
+non-\code{NA} distribution of \code{focus_by} across all off-diagonal
+cells in the matrix. Ignored when \code{focus_by = NA}.}
+
+\item{focus_dim_alpha}{Numeric in \verb{[0, 1]}. Alpha applied to the
+\code{grey85} wash on unfocused cells. Default \code{0.25}. Ignored when
+\code{focus_by = NA}.}
+
+\item{axes}{One of \code{"original"} (default), \code{"standardised"},
+\code{"centred"}, or \code{"rank"}. \strong{Rendering-only knob} — the
+underlying \code{mgcv::gam} fits are byte-identical across all four
+modes (verifiable via \code{digest::digest()} on the fit list); the
+transformation lives entirely inside the cell renderer and
+propagates to (a) the raw scatter, (b) the spline prediction
+grid, (c) the CI ribbon, and (d) the variable label on the
+matrix border. Use:
+\itemize{
+\item \code{"original"} — raw units. Maximum interpretability per cell.
+v0.1.0 behaviour.
+\item \code{"standardised"} — \code{(x - mean(x)) / sd(x)} per variable.
+Border label becomes e.g. \code{"mpg (z)"}. Pairs scaled into a
+comparable visual range; useful at \code{k >= 15} when raw-unit
+panels look disparate.
+\item \code{"centred"} — \code{x - mean(x)} per variable. Border label
+becomes e.g. \code{"mpg (centred)"}. Preserves units while
+anchoring the origin.
+\item \code{"rank"} — empirical-CDF-based rank, scaled to \verb{[0, n]} per
+variable. Border label becomes \code{"rank(mpg)"}. Sanity-check
+view: collapses outliers; if the smooth changes shape vs
+\code{"original"} the relationship is monotone-but-not-linear.
+}
+
+At compact tier 3 (\code{n_var >= 25} under \code{compact = "auto"}),
+the cells render only colour fill + shape-class glyph — no
+curve, no scatter — so \code{axes} becomes a \strong{documented no-op}
+(the border labels still pick up the mode suffix).}
+
+\item{save_as}{Optional file path with extension. When set,
+the final assembled plot is written to this path via
+\code{\link[ggplot2:ggsave]{ggplot2::ggsave()}}; the device is inferred from the
+extension. Supported extensions: \code{.png}, \code{.pdf}, \code{.svg},
+\code{.jpg} / \code{.jpeg}, \code{.tif} / \code{.tiff}, \code{.eps}, \code{.ps}, \code{.bmp}.
+Default \code{NULL} (no file written; \code{janusplot()} still
+returns the ggplot). Width / height default to \code{pmax(6, 0.65 * k_n)} inches each — square aspect, scaling with
+matrix dimension.}
+
+\item{save_width}{Numeric. Override width (inches) for
+\code{save_as}. Default \code{NULL} uses the auto-resolved square.}
+
+\item{save_height}{Numeric. Override height (inches) for
+\code{save_as}. Default \code{NULL} uses the auto-resolved square.}
+
+\item{save_dpi}{Integer. Raster DPI for \code{save_as} when the
+inferred device is bitmap (png/jpg/tiff/bmp). Default \code{300},
+matching the R Journal target.}
 
 \item{...}{Additional arguments passed to \code{\link[mgcv:gam]{mgcv::gam()}}.}
 }

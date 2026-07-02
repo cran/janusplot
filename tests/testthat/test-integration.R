@@ -1,3 +1,5 @@
+skip_on_cran()  # heavy GAM-fit suite: full on CI, skipped on CRAN for time budget
+
 test_that("janusplot returns a ggplot", {
   d <- make_linear_data(n = 100L)
   p <- janusplot(d, vars = c("x1", "x2", "x3"))

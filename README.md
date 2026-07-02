@@ -169,17 +169,20 @@ scope and explicit non-claims.
 - `vignette("janusplot")` — quickstart + feature tour
 - `vignette("shape-recognition-sensitivity")` — design, hypotheses,
   every diagnostic plot
-- Paper: *Beyond Pearson: Visualising Asymmetric Non-linear Associations
-  with Generalised Additive Models* (Moldovan, in preparation; target
-  venue *R Journal*).
 
 ## Status
 
-`R CMD check --as-cran` clean (0 errors, 0 warnings, 3 cosmetic NOTEs —
-new submission / local env); 190 test expectations; 88.5 % coverage.
+`R CMD check --as-cran` clean (0 errors, 0 warnings; 2
+local-environmental NOTEs only). Comprehensive `testthat` suite
+including `vdiffr` visual-regression snapshots; coverage tracked via the
+Codecov badge above.
 
 ## Citation
 
 ``` r
 citation("janusplot")
 ```
+
+## License
+
+GPL (\>= 3). See <https://www.gnu.org/licenses/gpl-3.0.html> for the full text.

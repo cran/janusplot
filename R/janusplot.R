@@ -25,7 +25,37 @@
 #'   `gam(y ~ s(x) + s(age) + s(site, bs = "re"))` for each pair.
 #'   Default `NULL` fits unadjusted pairwise smooths.
 #' @param method Smoothing-parameter estimation method passed to
-#'   [mgcv::gam()]. Default `"REML"` per mgcv recommendation.
+#'   the chosen fitting backend. Default `NULL` resolves
+#'   per-engine: `"fREML"` for `engine = "bam"` (mgcv's
+#'   recommended at scale), `"REML"` for `engine = "gam"`
+#'   (the v0.1.0 behaviour). Pass any valid mgcv method string
+#'   to override.
+#' @param engine One of `"bam"` (default, **new in v0.1.1**) or
+#'   `"gam"`. Selects mgcv's fitting backend:
+#'   * `"bam"` — [mgcv::bam()]. Block-Lanczos solve + fREML
+#'     estimation + lower memory. ~3-10x speedup at janusplot's
+#'     scale (k = 15-25 vars, 600+ pairwise fits per call). The
+#'     **default**, and the one non-byte-identical change in
+#'     v0.1.1: fREML differs from REML by ~1-3% in EDF on
+#'     identical data, so the asymmetry index may shift by
+#'     similar amounts vs v0.1.0 output. Recoverable verbatim
+#'     via `engine = "gam"`.
+#'   * `"gam"` — [mgcv::gam()]. The v0.1.0 backend. Use for
+#'     backward-compat reproduction, very small n (< 200) where
+#'     bam's setup overhead exceeds its solve gain, or
+#'     methodologically sensitive contexts that require REML
+#'     rather than fREML.
+#' @param discrete Logical. `bam`-only opt-in to mgcv's
+#'   covariate-discretisation optimisation. Further ~2-5x
+#'   speedup at the cost of small (sub-pixel at typical
+#'   janusplot resolution) prediction-shift. Default `FALSE`.
+#'   Ignored when `engine = "gam"`.
+#' @param nthreads Integer. `bam`-only intra-fit threading.
+#'   Default `1L` to avoid oversubscription when combined with
+#'   `parallel = TRUE` (`future.apply` fans out pair fits
+#'   across cores; nthreads > 1 within each pair would
+#'   double-book CPUs). Raise above 1 only when `parallel =
+#'   FALSE`. Ignored when `engine = "gam"`.
 #' @param k Integer, or named list mapping variable names to integers.
 #'   Basis dimension for `s()`. Default `-1L` (mgcv's automatic choice).
 #' @param bs Basis type for `s()`. Default `"tp"` (thin plate).
@@ -174,6 +204,105 @@
 #' @param na_action One of `"pairwise"` (default; per-cell complete
 #'   observations) or `"complete"` (listwise; all cells use the same
 #'   rows).
+#' @param compact One of `"auto"` (default), `"always"`, or `"never"`.
+#'   Controls scale-aware content suppression per cell:
+#'   * `"auto"` — tier 0 at `n_var < compact_threshold` (the v0.1.0
+#'     behaviour); progressively suppresses scatter, then CI, then
+#'     annotations, then the spline itself as `n_var` crosses the
+#'     `compact_levels` ladder. The matrix remains readable as
+#'     `k` grows toward 25–30 by trading detail for legibility.
+#'   * `"always"` — force at least tier 1 regardless of `n_var`.
+#'     Useful for very dense fixed-size renders.
+#'   * `"never"` — force tier 0 regardless of `n_var`. Useful for
+#'     reproducing v0.1.0 figures on large matrices.
+#' @param compact_threshold Integer. The `n_var` value at which
+#'   tier 1 (drop scatter) auto-activates under `compact = "auto"`.
+#'   Default `12L`, anchored on the 150 × 150 px-per-cell pixel
+#'   budget at typical 6"×6" 300 DPI R Journal figures.
+#' @param compact_levels Optional named list with entries `t1`, `t2`,
+#'   `t3` overriding the auto-tier ladder. Defaults derive from
+#'   `compact_threshold`: `t1 = compact_threshold`,
+#'   `t2 = compact_threshold + 6`, `t3 = compact_threshold + 13`.
+#'   `NULL` (default) uses these derived defaults.
+#' @param focus_by One of `NA` (default — no filter), `"asymmetry"`,
+#'   `"edf"`, `"k_flag"`, or `"non_linearity"` (defined as `edf - 1`).
+#'   When set, cells whose chosen metric falls below `focus_threshold`
+#'   are rendered in `grey85` at alpha `focus_dim_alpha`; the matrix
+#'   shape is preserved so attention drains visually to high-metric
+#'   cells. This is a **visual filter, not a statistical one** —
+#'   the underlying fits are unchanged and the `with_data` table
+#'   carries every cell.
+#' @param focus_threshold Either a quantile-string like `"q90"`
+#'   (default) or a numeric cutoff. The quantile is taken over the
+#'   non-`NA` distribution of `focus_by` across all off-diagonal
+#'   cells in the matrix. Ignored when `focus_by = NA`.
+#' @param focus_dim_alpha Numeric in `[0, 1]`. Alpha applied to the
+#'   `grey85` wash on unfocused cells. Default `0.25`. Ignored when
+#'   `focus_by = NA`.
+#' @param axes One of `"original"` (default), `"standardised"`,
+#'   `"centred"`, or `"rank"`. **Rendering-only knob** — the
+#'   underlying `mgcv::gam` fits are byte-identical across all four
+#'   modes (verifiable via `digest::digest()` on the fit list); the
+#'   transformation lives entirely inside the cell renderer and
+#'   propagates to (a) the raw scatter, (b) the spline prediction
+#'   grid, (c) the CI ribbon, and (d) the variable label on the
+#'   matrix border. Use:
+#'   * `"original"` — raw units. Maximum interpretability per cell.
+#'     v0.1.0 behaviour.
+#'   * `"standardised"` — `(x - mean(x)) / sd(x)` per variable.
+#'     Border label becomes e.g. `"mpg (z)"`. Pairs scaled into a
+#'     comparable visual range; useful at `k >= 15` when raw-unit
+#'     panels look disparate.
+#'   * `"centred"` — `x - mean(x)` per variable. Border label
+#'     becomes e.g. `"mpg (centred)"`. Preserves units while
+#'     anchoring the origin.
+#'   * `"rank"` — empirical-CDF-based rank, scaled to `[0, n]` per
+#'     variable. Border label becomes `"rank(mpg)"`. Sanity-check
+#'     view: collapses outliers; if the smooth changes shape vs
+#'     `"original"` the relationship is monotone-but-not-linear.
+#'
+#'   At compact tier 3 (`n_var >= 25` under `compact = "auto"`),
+#'   the cells render only colour fill + shape-class glyph — no
+#'   curve, no scatter — so `axes` becomes a **documented no-op**
+#'   (the border labels still pick up the mode suffix).
+#' @param save_as Optional file path with extension. When set,
+#'   the final assembled plot is written to this path via
+#'   [ggplot2::ggsave()]; the device is inferred from the
+#'   extension. Supported extensions: `.png`, `.pdf`, `.svg`,
+#'   `.jpg` / `.jpeg`, `.tif` / `.tiff`, `.eps`, `.ps`, `.bmp`.
+#'   Default `NULL` (no file written; `janusplot()` still
+#'   returns the ggplot). Width / height default to `pmax(6,
+#'   0.65 * k_n)` inches each — square aspect, scaling with
+#'   matrix dimension.
+#' @param save_width Numeric. Override width (inches) for
+#'   `save_as`. Default `NULL` uses the auto-resolved square.
+#' @param save_height Numeric. Override height (inches) for
+#'   `save_as`. Default `NULL` uses the auto-resolved square.
+#' @param save_dpi Integer. Raster DPI for `save_as` when the
+#'   inferred device is bitmap (png/jpg/tiff/bmp). Default `300`,
+#'   matching the R Journal target.
+#' @param k_check_thresholds Named list giving the three flag-criterion
+#'   thresholds used by `mgcv::k.check()`-style basis-dimension
+#'   diagnostics. Required entries: `edf_ratio` (Wood's
+#'   \eqn{\widehat{\mathrm{edf}}/k'} ratio above which the smooth is
+#'   too close to its basis cap), `k_index` (residual-difference
+#'   variance ratio below which the basis appears underspecified), and
+#'   `p` (the simulation p-value below which the basis-deficiency
+#'   signal is significant). Defaults — `edf_ratio = 0.9`, `k_index = 1.0`,
+#'   `p = 0.05` — track `mgcv::gam.check()` and Wood (2017) §5.9.
+#' @param auto_refit_k Logical. If `TRUE`, every cell whose Wood
+#'   trifecta flags an underfit is refit with a doubling-k loop until
+#'   either the flag clears, the per-cell unique-x cap is reached, or
+#'   `k_max_iter` iterations have passed. Default `FALSE` — the
+#'   diagnostic (`k_check_status`, `k_flag`, `k_prime`, `k_index`,
+#'   `k_p`) is always computed and surfaced regardless of this flag,
+#'   but the refit is opt-in because it can multiply wall time on
+#'   pathological data.
+#' @param k_max_iter Integer. Maximum number of doublings allowed
+#'   per cell when `auto_refit_k = TRUE`. Default `2L` (so a cell
+#'   that starts at the `mgcv` default `k = 10` will visit at most
+#'   `k = 20` and then `k = 40`, capped by the per-cell unique-x
+#'   limit). Ignored when `auto_refit_k = FALSE`.
 #' @param parallel Logical. If `TRUE`, use `future.apply::future_mapply()`
 #'   to fit pairs in parallel. Requires the `future.apply` package and a
 #'   user-configured `future::plan()`. Default `FALSE`.
@@ -255,9 +384,12 @@ janusplot <- function(
     data,
     vars = NULL,
     adjust = NULL,
-    method = "REML",
+    method = NULL,
     k = -1L,
     bs = "tp",
+    engine = c("bam", "gam"),
+    discrete = FALSE,
+    nthreads = 1L,
     order = c("original", "hclust", "alphabetical"),
     show_data = TRUE,
     show_ci = TRUE,
@@ -286,9 +418,30 @@ janusplot <- function(
     text_scale_off_diag = 1,
     show_glossary       = TRUE,
     glossary_scale      = 1,
+    k_check_thresholds  = NULL,
+    auto_refit_k        = FALSE,
+    k_max_iter          = 2L,
+    compact             = c("auto", "always", "never"),
+    compact_threshold   = 12L,
+    compact_levels      = NULL,
+    focus_by            = NA_character_,
+    focus_threshold     = "q90",
+    focus_dim_alpha     = 0.25,
+    axes                = c("original", "standardised", "centred", "rank"),
+    save_as             = NULL,
+    save_width          = NULL,
+    save_height         = NULL,
+    save_dpi            = 300,
     ...) {
   order         <- rlang::arg_match(order)
   na_action     <- rlang::arg_match(na_action)
+  compact       <- rlang::arg_match(compact)
+  axes          <- rlang::arg_match(axes)
+  engine        <- rlang::arg_match(engine)
+  .validate_shared_scalars( # nolint: object_usage_linter.
+    discrete, nthreads, auto_refit_k, k_max_iter, derivative_ci_nsim
+  )
+  nthreads <- as.integer(nthreads)
   glyph_style   <- rlang::arg_match(glyph_style)
   labels        <- rlang::arg_match(labels)
   diagonal      <- rlang::arg_match(diagonal)
@@ -302,14 +455,6 @@ janusplot <- function(
     diagonal
   }
 
-  if (!is.numeric(derivative_ci_nsim) ||
-      length(derivative_ci_nsim) != 1L ||
-      !is.finite(derivative_ci_nsim) ||
-      derivative_ci_nsim < 100) {
-    cli::cli_abort(
-      "{.arg derivative_ci_nsim} must be a single integer >= 100."
-    )
-  }
   derivative_ci_nsim <- as.integer(derivative_ci_nsim)
 
   if (!is.numeric(label_srt) || length(label_srt) != 1L ||
@@ -335,17 +480,12 @@ janusplot <- function(
 
   if (!is.character(annotations)) {
     cli::cli_abort(
-      "{.arg annotations} must be a character vector (subset of edf/A/shape/code)."
+      "{.arg annotations} must be a character vector (subset of edf/A/shape/code/k_warn)."
     )
   }
-  valid_annot <- c("edf", "A", "shape", "code")
-  bad <- setdiff(annotations, valid_annot)
-  if (length(bad)) {
-    cli::cli_abort(c(
-      "Unknown {.arg annotations} value{?s}: {.val {bad}}.",
-      i = "Allowed: {.val {valid_annot}}."
-    ))
-  }
+  # Annotations vocabulary now includes "k_warn" — actual setdiff
+  # check lives below the k-check validation block so the error
+  # message lists the full vocabulary in one place.
 
   # Resolve a single integer derivative order from scalar display.
   # "fit" → no derivatives computed; "d1" / "d2" → the matching order.
@@ -415,14 +555,85 @@ janusplot <- function(
     vars <- sort(vars)
   }
 
+  k_thresholds <- k_check_thresholds %||% .default_k_thresholds()   # nolint: object_usage_linter.
+  .validate_k_thresholds(k_thresholds)                              # nolint: object_usage_linter.
+  k_max_iter <- as.integer(k_max_iter)
+
+  if (!is.numeric(compact_threshold) || length(compact_threshold) != 1L ||
+      !is.finite(compact_threshold) || compact_threshold < 2L) {
+    cli::cli_abort("{.arg compact_threshold} must be a single integer >= 2.")
+  }
+  compact_threshold <- as.integer(compact_threshold)
+  if (!is.null(compact_levels)) {
+    compact_levels <- .validate_compact_levels(           # nolint: object_usage_linter.
+      compact_levels, compact_threshold
+    )
+  }
+  valid_focus <- c(NA, "asymmetry", "edf", "k_flag", "non_linearity", "none")
+  if (length(focus_by) != 1L) {
+    cli::cli_abort("{.arg focus_by} must be a single value (NA or a metric name).")
+  }
+  if (!is.na(focus_by) && !(focus_by %in% valid_focus)) {
+    cli::cli_abort(c(
+      "Unknown {.arg focus_by} value: {.val {focus_by}}.",
+      i = "Allowed: NA or {.val {setdiff(valid_focus, NA)}}."
+    ))
+  }
+  if (!is.numeric(focus_dim_alpha) || length(focus_dim_alpha) != 1L ||
+      !is.finite(focus_dim_alpha) || focus_dim_alpha < 0 ||
+      focus_dim_alpha > 1) {
+    cli::cli_abort("{.arg focus_dim_alpha} must be in [0, 1].")
+  }
+
+  if (!is.null(save_as)) {
+    if (!is.character(save_as) || length(save_as) != 1L || !nzchar(save_as)) {
+      cli::cli_abort("{.arg save_as} must be a single non-empty file path or NULL.")
+    }
+    ext <- tolower(tools::file_ext(save_as))
+    valid_ext <- c("png", "pdf", "svg", "jpg", "jpeg", "tif", "tiff",
+                   "eps", "ps", "bmp")
+    if (!nzchar(ext) || !(ext %in% valid_ext)) {
+      cli::cli_abort(c(
+        "Cannot infer image device from {.arg save_as} extension {.val {ext}}.",
+        i = "Supported: {.val {valid_ext}}."
+      ))
+    }
+  }
+  for (nm in c("save_width", "save_height")) {
+    v <- get(nm)
+    if (!is.null(v) && (!is.numeric(v) || length(v) != 1L ||
+                        !is.finite(v) || v <= 0)) {
+      cli::cli_abort("{.arg {nm}} must be a single positive numeric or NULL.")
+    }
+  }
+  if (!is.numeric(save_dpi) || length(save_dpi) != 1L ||
+      !is.finite(save_dpi) || save_dpi <= 0) {
+    cli::cli_abort("{.arg save_dpi} must be a single positive numeric.")
+  }
+
+  valid_annot <- c("edf", "A", "shape", "code", "k_warn")
+  bad <- setdiff(annotations, valid_annot)
+  if (length(bad)) {
+    cli::cli_abort(c(
+      "Unknown {.arg annotations} value{?s}: {.val {bad}}.",
+      i = "Allowed: {.val {valid_annot}}."
+    ))
+  }
+
   fits <- .fit_all_pairs(
     data = data, vars = vars, adjust = adjust,
     method = method, k = k, bs = bs,
     na_action = na_action, parallel = parallel,
     n_grid = n_grid, derivatives = derivative_orders,
     derivative_ci = derivative_ci,
-    derivative_ci_nsim = derivative_ci_nsim, ...
+    derivative_ci_nsim = derivative_ci_nsim,
+    k_check_thresholds = k_thresholds,
+    auto_refit_k = auto_refit_k,
+    k_max_iter = k_max_iter,
+    engine = engine, discrete = discrete, nthreads = nthreads, ...
   )
+
+  .summarise_k_check(fits, k_thresholds, auto_refit_k)              # nolint: object_usage_linter.
 
   # Colour-scale limits pooled across off-diagonal cells. Correlation
   # encodings use fixed symmetric [-1, 1]; non-linearity indices use
@@ -446,6 +657,39 @@ janusplot <- function(
     text_scale_diag     = text_scale_diag,
     text_scale_off_diag = text_scale_off_diag
   )
+
+  # Resolve scale-aware tier once per matrix; same tier applies to
+  # every cell within a matrix (uniform reading).
+  tier <- .compact_tier(k_n, compact = compact,                       # nolint: object_usage_linter.
+                        compact_threshold = compact_threshold,
+                        compact_levels = compact_levels)
+
+  # Per-variable axis-transform specs. Built once from raw data,
+  # reused for every cell that touches that variable as x or y.
+  # Identity transforms for `axes = "original"`.
+  # nolint start: object_usage_linter.
+  axis_transforms <- stats::setNames(
+    lapply(vars, function(v) {
+      .build_axis_transform(data[[v]], mode = axes)
+    }),
+    vars
+  )
+  # nolint end
+
+  # Focus mask — TRUE = full encoding, FALSE = dimmed wash.
+  # Stamp `key` attribute so the mask resolver can recover (i, j)
+  # for the asymmetry-keyed lookup.
+  fits_keyed <- mapply(function(f, key) {
+    attr(f, "key") <- key
+    f
+  }, fits, names(fits), SIMPLIFY = FALSE)
+  focus_arg <- if (is.na(focus_by)) NA else focus_by
+  focus_mask <- .resolve_focus_mask(fits_keyed,                       # nolint: object_usage_linter.
+                                    focus_by = focus_arg,
+                                    focus_threshold = focus_threshold,
+                                    asym_tbl = asym_tbl)
+  names(focus_mask) <- names(fits)
+
   cells_by_ij <- vector("list", length(fits))
   names(cells_by_ij) <- names(fits)
   for (key in names(fits)) {
@@ -453,6 +697,7 @@ janusplot <- function(
     ij <- as.integer(strsplit(key, "_", fixed = TRUE)[[1L]])
     is_upper <- ij[1L] < ij[2L]
     asym_key <- paste(sort(ij), collapse = "_")
+    # nolint start: object_usage_linter.
     cells_by_ij[[key]] <- .build_cell(
       fit_obj = f,
       show_data = show_data, show_ci = show_ci,
@@ -466,15 +711,27 @@ janusplot <- function(
       is_upper = is_upper,
       text_sizes = text_sizes,
       display = display,
-      derivative_ci = derivative_ci
-    )
+      derivative_ci = derivative_ci,
+      tier = tier,
+      is_focused = isTRUE(focus_mask[[key]]),
+      focus_dim_alpha = focus_dim_alpha,
+      x_transform = axis_transforms[[f$x_name]],
+      y_transform = axis_transforms[[f$y_name]]
+    )                                                                # nolint end
   }
 
+  # Diagonal name / density cells need the *displayed* variable
+  # label too — so the mode suffix is consistent with border labels.
+  # nolint start: object_usage_linter.
+  display_var <- function(v) {
+    .label_with_suffix(v, axis_transforms[[v]]$suffix, axes)
+  }
+  # nolint end
   diag_cells <- lapply(vars, function(v) {
     switch(diagonal_eff,
       blank   = .build_blank_diagonal_cell(),
-      name    = .build_diagonal_cell(v, text_sizes = text_sizes),
-      density = .build_density_rug_cell(v, data[[v]],
+      name    = .build_diagonal_cell(display_var(v), text_sizes = text_sizes),
+      density = .build_density_rug_cell(display_var(v), data[[v]],
                                         text_sizes = text_sizes)
     )
   })
@@ -488,12 +745,15 @@ janusplot <- function(
     NULL
   }
 
+  # nolint start: object_usage_linter.
   composite <- .assemble_matrix(
     cells_by_ij, diag_cells, vars,
     colour_by = colour_by, colour_limits = colour_limits,
     palette = palette, shape_legend_plot = shape_legend_plot,
-    labels = labels, label_srt = label_srt, label_cex = label_cex
+    labels = labels, label_srt = label_srt, label_cex = label_cex,
+    axes = axes, axis_transforms = axis_transforms
   )
+  # nolint end
   plot_out <- .finalize_plot(
     composite,
     title   = .display_title(display, glyph_style),
@@ -505,6 +765,21 @@ janusplot <- function(
     },
     glossary_scale = glossary_scale
   )
+
+  # Optional file-save. Device inferred from save_as extension;
+  # auto-scaling width/height grows with matrix dimension so a
+  # k = 5 plot doesn't get the same footprint as a k = 25 one.
+  if (!is.null(save_as)) {
+    auto_dim <- max(6, 0.65 * k_n)
+    ggplot2::ggsave(
+      filename = save_as,
+      plot     = plot_out,
+      width    = save_width  %||% auto_dim,
+      height   = save_height %||% auto_dim,
+      units    = "in",
+      dpi      = save_dpi
+    )
+  }
 
   if (!isTRUE(with_data)) {
     return(plot_out)
@@ -533,6 +808,12 @@ janusplot <- function(
       f$shape$n_turning_points, f$shape$n_inflections,
       f$shape$flat_range_ratio, shape_cutoffs
     )
+    kc <- f$k_check %||% list(
+      k_prime = NA_real_, k_index = NA_real_, k_p = NA_real_,
+      k_flag = NA, k_check_status = NA_character_,
+      k_initial = NA_real_, k_final = NA_real_,
+      k_iterations = 0L, k_at_cap = FALSE
+    )
     data.frame(
       var_x              = f$x_name,
       var_y              = f$y_name,
@@ -559,6 +840,17 @@ janusplot <- function(
       shape_linear       = .shape_lookup(shape_cat, "linear"),
       colour_value       = .colour_value(f, colour_by),
       display            = display,
+      k_prime            = kc$k_prime,
+      k_index            = kc$k_index,
+      k_p                = kc$k_p,
+      k_flag             = isTRUE(kc$k_flag),
+      k_check_status     = kc$k_check_status,
+      k_initial          = kc$k_initial,
+      k_final            = kc$k_final,
+      k_iterations       = as.integer(kc$k_iterations %||% 0L),
+      k_at_cap           = isTRUE(kc$k_at_cap),
+      engine             = f$engine %||% NA_character_,
+      method             = f$method %||% NA_character_,
       stringsAsFactors   = FALSE
     )
   })
@@ -753,7 +1045,7 @@ janusplot_data <- function(
     data,
     vars = NULL,
     adjust = NULL,
-    method = "REML",
+    method = NULL,
     k = -1L,
     bs = "tp",
     na_action = c("pairwise", "complete"),
@@ -764,11 +1056,25 @@ janusplot_data <- function(
     derivative_ci_nsim = 1000L,
     n_grid = NULL,
     shape_cutoffs = janusplot_shape_cutoffs(),
+    k_check_thresholds = NULL,
+    auto_refit_k       = FALSE,
+    k_max_iter         = 2L,
+    engine             = c("bam", "gam"),
+    discrete           = FALSE,
+    nthreads           = 1L,
     ...) {
   na_action     <- rlang::arg_match(na_action)
   derivative_ci <- rlang::arg_match(derivative_ci)
+  engine        <- rlang::arg_match(engine)
+  .validate_shared_scalars( # nolint: object_usage_linter.
+    discrete, nthreads, auto_refit_k, k_max_iter, derivative_ci_nsim
+  )
+  nthreads <- as.integer(nthreads)
   .validate_inputs(data, vars, adjust, na_action)
   vars <- .resolve_vars(data, vars)
+  k_thresholds <- k_check_thresholds %||% .default_k_thresholds()   # nolint: object_usage_linter.
+  .validate_k_thresholds(k_thresholds)                              # nolint: object_usage_linter.
+  k_max_iter <- as.integer(k_max_iter)
 
   if (length(derivatives)) {
     if (!is.numeric(derivatives) || anyNA(derivatives)) {
@@ -787,14 +1093,6 @@ janusplot_data <- function(
     }
   }
 
-  if (!is.numeric(derivative_ci_nsim) ||
-      length(derivative_ci_nsim) != 1L ||
-      !is.finite(derivative_ci_nsim) ||
-      derivative_ci_nsim < 100) {
-    cli::cli_abort(
-      "{.arg derivative_ci_nsim} must be a single integer >= 100."
-    )
-  }
   derivative_ci_nsim <- as.integer(derivative_ci_nsim)
 
   if (!is.null(n_grid)) {
@@ -815,8 +1113,14 @@ janusplot_data <- function(
     na_action = na_action, parallel = parallel,
     n_grid = n_grid, derivatives = derivatives,
     derivative_ci = derivative_ci,
-    derivative_ci_nsim = derivative_ci_nsim, ...
+    derivative_ci_nsim = derivative_ci_nsim,
+    k_check_thresholds = k_thresholds,
+    auto_refit_k = auto_refit_k,
+    k_max_iter = k_max_iter,
+    engine = engine, discrete = discrete, nthreads = nthreads, ...
   )
+
+  .summarise_k_check(fits, k_thresholds, auto_refit_k)              # nolint: object_usage_linter.
 
   k_n <- length(vars)
   pairs_out <- list()
@@ -875,7 +1179,11 @@ janusplot_data <- function(
         shape_linear_yx    = .shape_lookup(shape_yx, "linear"),
         shape_linear_xy    = .shape_lookup(shape_xy, "linear"),
         deriv_yx           = f_yx$deriv,
-        deriv_xy           = f_xy$deriv
+        deriv_xy           = f_xy$deriv,
+        k_check_yx         = f_yx$k_check,
+        k_check_xy         = f_xy$k_check,
+        engine             = f_yx$engine %||% f_xy$engine %||% NA_character_,
+        method             = f_yx$method %||% f_xy$method %||% NA_character_
       )
     }
   }

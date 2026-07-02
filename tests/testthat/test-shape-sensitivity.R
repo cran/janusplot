@@ -1,3 +1,5 @@
+skip_on_cran()  # heavy GAM-fit suite: full on CI, skipped on CRAN for time budget
+
 test_that("janusplot_shape_sensitivity_shapes returns 14 canonical names", {
   shapes <- janusplot_shape_sensitivity_shapes()
   expect_type(shapes, "character")
