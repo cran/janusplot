@@ -1,14 +1,22 @@
-# Internal helpers — NOT EXPORTED.
+# Internal helpers -- NOT EXPORTED.
 # Shape-types legend: always shows the full taxonomy as a grid of
 # canonical 1-cm thumbnail splines. Font-independent, publication-
 # ready. Attached below the matrix at full width.
+
+# "auto" attaches the legend only when the cells carry the shape code it
+# decodes.
+.resolve_shape_legend <- function(show_shape_legend, annotations) {
+  if (identical(show_shape_legend, "auto")) return("code" %in% annotations)
+  show_shape_legend
+}
 
 # Build the complete shape-categories legend plot. Renders all rows of
 # .shape_taxonomy() so the plate doubles as a stable reference key
 # readers can navigate back to regardless of which categories appear
 # in the matrix they are inspecting.
 .build_shape_legend_plot <- function(ncol = 6L,
-                                     line_colour = "#08306b") {
+                                     line_colour = "#08306b",
+                                     text_pt = 9, family = "") {
   tax <- .shape_taxonomy()
   # Build one (x, y, category, label) data frame, with y per-category
   # normalised to [0, 1] for consistent panel scales.
@@ -24,11 +32,14 @@
     df
   })
   thumbs <- do.call(rbind, rows)
-  # Panel strip: `label (code)` — keeps the compact 2-letter code
+  # Panel strip: `label (code)` -- keeps the compact 2-letter code
   # visible next to the long name so readers can cross-reference
-  # cells that render the code.
+  # cells that render the code. Labels past 18 characters put the code
+  # on a second line; on one line they overrun a sixth of a 170 mm page.
   panel_label <- paste0(
-    tax$label, " (", tax$code, ")"
+    tax$label,
+    ifelse(nchar(tax$label) + nchar(tax$code) + 3L > 18L, "\n(", " ("),
+    tax$code, ")"
   )
   names(panel_label) <- tax$category
   thumbs$panel <- panel_label[thumbs$category]
@@ -60,21 +71,21 @@
         x = 0.5, y = 0.5, glyph = "?"
       ),
       ggplot2::aes(x = .data$x, y = .data$y, label = .data$glyph),
-      colour = "grey40", size = 5, fontface = "bold"
+      colour = "grey40", size = 5, fontface = "bold", family = family
     ) +
     ggplot2::facet_wrap(~ panel, ncol = as.integer(ncol)) +
     ggplot2::scale_x_continuous(limits = c(-0.02, 1.02), expand = c(0, 0)) +
     ggplot2::scale_y_continuous(limits = c(-0.1, 1.1), expand = c(0, 0)) +
     ggplot2::labs(title = "Shape categories",
                   x = NULL, y = NULL) +
-    ggplot2::theme_void(base_size = 8) +
+    ggplot2::theme_void(base_size = 8, base_family = family) +
     ggplot2::theme(
-      plot.title        = ggplot2::element_text(
-        size = 10, face = "bold",
+      plot.title        = .element_text_or_blank(
+        text_pt * 10 / 9, face = "bold", family = family,
         margin = ggplot2::margin(t = 4, b = 6)
       ),
-      strip.text        = ggplot2::element_text(
-        size = 8.5, colour = "grey15",
+      strip.text        = .element_text_or_blank(
+        text_pt * 8.5 / 9, colour = "grey15", family = family,
         margin = ggplot2::margin(t = 3, b = 1)
       ),
       strip.background  = ggplot2::element_rect(fill = NA, colour = NA),
@@ -90,14 +101,15 @@
   p
 }
 
-# (Retained helper — still used by the cell renderer when the user
+# (Retained helper -- still used by the cell renderer when the user
 # explicitly opts into cell glyphs via annotations = "shape".)
 .present_shape_categories <- function(fits, cutoffs) {
   vapply(fits, function(f) {
     .classify_shape(
       f$shape$monotonicity_index, f$shape$convexity_index,
       f$shape$n_turning_points, f$shape$n_inflections,
-      f$shape$flat_range_ratio, cutoffs
+      f$shape$flat_range_ratio, cutoffs,
+      extremum = f$shape$extremum_type
     )
   }, character(1L))
 }

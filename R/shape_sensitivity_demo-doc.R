@@ -6,11 +6,15 @@
 #' sensitivity API and regenerate every figure in the
 #' `shape-recognition-sensitivity` vignette without having to re-run
 #' the sweep themselves. Regenerated via
-#' `data-raw/shape_sensitivity_demo.R`.
+#' `data-raw/shape_sensitivity_demo.R`, which runs the design below
+#' through [janusplot_shape_sensitivity()], so the object carries the
+#' `janusplot_sensitivity` class and `summary()` and `plot()` apply to
+#' it directly.
 #'
 #' Design:
 #' \itemize{
-#'   \item **Shapes** (6, one per non-degenerate archetype):
+#'   \item **Shapes** (6, across 5 of the 7 archetypes -- `u_shape`
+#'     and `inverted_u` both roll up to `unimodal`):
 #'     `linear_up`, `concave_up`, `u_shape`, `inverted_u`, `wave`,
 #'     `bimodal`.
 #'   \item **Sample sizes** (3): `c(100, 200, 500)`.
@@ -21,17 +25,15 @@
 #'   \item **Seed**: 2026.
 #' }
 #'
-#' @format A data frame with 2160 rows and 14 columns — see the
-#'   "Value" section of [janusplot_shape_sensitivity()] for the
-#'   column schema.
+#' @format A data frame of class `c("janusplot_sensitivity", "data.frame")`
+#'   with 2160 rows and 14 columns -- see the "Value" section of
+#'   [janusplot_shape_sensitivity()] for the column schema.
 #'
-#' @seealso [janusplot_shape_sensitivity()],
-#'   [janusplot_shape_sensitivity_plot()],
-#'   [janusplot_shape_sensitivity_summary()].
+#' @seealso [janusplot_shape_sensitivity()] and its `summary()` and
+#'   `plot()` methods.
 #'
 #' @examples
 #' data("shape_sensitivity_demo", package = "janusplot")
 #' head(shape_sensitivity_demo)
-#' janusplot_shape_sensitivity_plot(shape_sensitivity_demo,
-#'                                  "recovery_curves")
+#' plot(shape_sensitivity_demo, "recovery_curves")
 "shape_sensitivity_demo"

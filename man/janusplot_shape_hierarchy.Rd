@@ -7,7 +7,7 @@
 janusplot_shape_hierarchy()
 }
 \value{
-A data frame with 24 rows and columns \code{category},
+A data frame with 27 rows and columns \code{category},
 \code{code}, \code{archetype}, \code{monotonic}, \code{linear}, \code{glyph}, \code{ascii},
 \code{label}, \code{gloss}.
 }
@@ -19,12 +19,12 @@ hierarchy columns plus presentation fields. The taxonomy is the
 single source of truth consumed by the classifier, the cell
 renderer, the legend plate, and the \code{janusplot_data()} output.
 
-Hierarchy columns (finest → coarsest):
+Hierarchy columns (finest -> coarsest):
 \describe{
-\item{\code{category}}{24-way fine label (\code{linear_up}, \code{skewed_peak},
-\code{bimodal}, …). Computed per cell by \code{\link[=janusplot]{janusplot()}}.}
+\item{\code{category}}{27-way fine label (\code{linear_up}, \code{skewed_peak},
+\code{bimodal}, ...). Computed per cell by \code{\link[=janusplot]{janusplot()}}.}
 \item{\code{code}}{Unique two-letter ASCII shorthand (safe on any
-font or typesetting pipeline) — e.g. \code{lu} for \code{linear_up}.}
+font or typesetting pipeline) -- e.g. \code{lu} for \code{linear_up}.}
 \item{\code{archetype}}{Seven-family grouping: \code{monotone_linear},
 \code{monotone_curved}, \code{unimodal}, \code{wave}, \code{multimodal},
 \code{chaotic}, \code{degenerate}.}
@@ -41,6 +41,17 @@ Meyer 2008) and to dose-response shape categories (Calabrese
 2008; Calabrese & Baldwin 2001). The \verb{(T, I)} dispatch
 underlying each fine category is a coarsened Morse-theoretic
 critical-point classification (Milnor 1963).
+
+Curves with a single turning point are split by the type of that
+extremum, read from the sign of the first derivative on either
+side of it (negative then positive is a minimum, positive then
+negative a maximum), and then by the inflection count: a maximum
+gives \code{inverted_u}, \code{skewed_peak}, \code{broad_peak} or \code{rippled_peak}
+for 0, 1, 2 or 3+ inflections; a minimum gives \code{u_shape},
+\code{skewed_trough}, \code{broad_trough} or \code{rippled_trough}. The taxonomy
+is closed under reflecting \code{y} (replacing \code{y} with \code{-y} maps every
+single-extremum category onto its mirror), which is why each peak
+category has a trough counterpart.
 }
 \examples{
 tax <- janusplot_shape_hierarchy()
@@ -51,19 +62,19 @@ table(tax$archetype)
 \references{
 Calabrese, E. J. (2008). Hormesis: why it is important to
 toxicology and toxicologists. \emph{Environmental Toxicology and
-Chemistry}, \strong{27}(7), 1451–1474.
+Chemistry}, \strong{27}(7), 1451-1474.
 
 Meyer, M. C. (2008). Inference using shape-restricted regression
-splines. \emph{Annals of Applied Statistics}, \strong{2}(3), 1013–1033.
+splines. \emph{Annals of Applied Statistics}, \strong{2}(3), 1013-1033.
 
 Milnor, J. (1963). \emph{Morse Theory}. Princeton University Press.
 
 Pya, N., & Wood, S. N. (2015). Shape constrained additive models.
-\emph{Statistics and Computing}, \strong{25}(3), 543–559.
+\emph{Statistics and Computing}, \strong{25}(3), 543-559.
 }
 \seealso{
-Other shape-metrics: 
-\code{\link{janusplot_shape_cutoffs}()},
-\code{\link{janusplot_shape_metrics}()}
+Other shape-metrics:
+\code{\link[=janusplot_shape_cutoffs]{janusplot_shape_cutoffs()}},
+\code{\link[=janusplot_shape_metrics]{janusplot_shape_metrics()}}
 }
 \concept{shape-metrics}

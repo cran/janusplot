@@ -12,44 +12,36 @@ test_that("labels = 'border' (default) produces a ggplot", {
   expect_s3_class(p, "ggplot")
 })
 
-test_that("labels = 'diagonal' preserves the legacy in-matrix layout", {
+test_that("diagonal = 'name' writes the variable names on the diagonal", {
   d <- make_linear_data(n = 80L)
-  p <- janusplot(d, vars = c("x1", "x2", "x3"), labels = "diagonal")
+  p <- janusplot(d, vars = c("x1", "x2", "x3"),
+                 style = janusplot_style(labels = "none", diagonal = "name"))
   expect_s3_class(p, "ggplot")
 })
 
 test_that("labels = 'none' suppresses variable names", {
   d <- make_linear_data(n = 80L)
-  p <- janusplot(d, vars = c("x1", "x2", "x3"), labels = "none")
+  p <- janusplot(d, vars = c("x1", "x2", "x3"),
+                 style = janusplot_style(labels = "none"))
   expect_s3_class(p, "ggplot")
 })
 
 test_that("labels accepts label_srt = 90 and label_srt = 0", {
   d <- make_linear_data(n = 80L)
   expect_s3_class(
-    janusplot(d, vars = c("x1", "x2"), label_srt = 90),
+    janusplot(d, vars = c("x1", "x2"), style = janusplot_style(label_srt = 90)),
     "ggplot"
   )
   expect_s3_class(
-    janusplot(d, vars = c("x1", "x2"), label_srt = 0),
+    janusplot(d, vars = c("x1", "x2"), style = janusplot_style(label_srt = 0)),
     "ggplot"
   )
 })
 
 test_that("labels rejects unknown value and non-numeric label_srt", {
-  d <- make_linear_data(n = 80L)
-  expect_error(
-    janusplot(d, vars = c("x1", "x2"), labels = "bogus"),
-    class = "rlang_error"
-  )
-  expect_error(
-    janusplot(d, vars = c("x1", "x2"), label_srt = "45"),
-    regexp = "numeric"
-  )
-  expect_error(
-    janusplot(d, vars = c("x1", "x2"), label_cex = -1),
-    regexp = "positive|> 0"
-  )
+  expect_error(janusplot_style(labels = "bogus"), class = "rlang_error")
+  expect_error(janusplot_style(label_srt = "45"), regexp = "numeric")
+  expect_error(janusplot_style(border_width = -1), regexp = "positive|> 0")
 })
 
 test_that("janusplot respects order = 'alphabetical'", {
@@ -78,19 +70,10 @@ test_that("janusplot runs with colour_by = 'none'", {
   expect_s3_class(p, "ggplot")
 })
 
-test_that("fill_by is a deprecated alias of colour_by (warns, still works)", {
-  d <- make_linear_data(n = 100L)
-  expect_warning(
-    p <- janusplot(d, vars = c("x1", "x2"), fill_by = "none"),
-    regexp = "deprecated"
-  )
-  expect_s3_class(p, "ggplot")
-})
-
 test_that("janusplot runs with show_data = FALSE and show_ci = FALSE", {
   d <- make_linear_data(n = 100L)
   p <- janusplot(d, vars = c("x1", "x2"),
-                 show_data = FALSE, show_ci = FALSE)
+                 style = janusplot_style(show_data = FALSE, show_ci = FALSE))
   expect_s3_class(p, "ggplot")
 })
 
@@ -120,68 +103,63 @@ test_that("annotations rejects unknown values", {
   )
 })
 
-test_that("show_asymmetry is a deprecated alias, forwards to annotations", {
-  d <- make_nonlinear_data(n = 100L)
-  expect_warning(
-    p <- janusplot(d, vars = c("x1", "x2"), show_asymmetry = TRUE),
-    regexp = "deprecated"
-  )
-  expect_s3_class(p, "ggplot")
-})
-
 test_that("janusplot accepts every advertised palette", {
   d <- make_linear_data(n = 80L)
+  fit <- janusplot_fit(d, vars = c("x1", "x2"))
   palettes <- c("viridis", "magma", "inferno", "plasma", "cividis",
                 "mako", "rocket", "turbo",
                 "RdYlBu", "RdBu", "PuOr", "Spectral",
                 "YlOrRd", "YlGnBu", "Blues", "Greens")
   for (pal in palettes) {
-    p <- janusplot(d, vars = c("x1", "x2"), palette = pal)
-    expect_s3_class(p, "ggplot")
+    st <- janusplot_style(palette = pal, show_shape_legend = FALSE)
+    expect_s3_class(plot(fit, style = st), "ggplot")
+    expect_s3_class(plot(fit, colour_by = "pearson", style = st), "ggplot")
   }
 })
 
 test_that("janusplot rejects unknown palette", {
-  d <- make_linear_data(n = 80L)
-  expect_error(janusplot(d, palette = "not_a_palette"),
+  expect_error(janusplot_style(palette = "not_a_palette"),
                class = "rlang_error")
 })
 
-test_that("janusplot accepts split text_scale_diag / text_scale_off_diag", {
+test_that("janusplot accepts text_size as a number, a list or NULL", {
   d <- make_linear_data(n = 80L)
-  expect_s3_class(
-    janusplot(d, vars = c("x1", "x2"),
-              text_scale_diag = 0.5, text_scale_off_diag = 1.2),
-    "ggplot"
-  )
-  expect_s3_class(
-    janusplot(d, vars = c("x1", "x2"),
-              text_scale_diag = 1.4, text_scale_off_diag = 0.7),
-    "ggplot"
-  )
+  for (ts in list(7, list(diagonal = 6, strip = 9), NULL)) {
+    expect_s3_class(
+      janusplot(d, vars = c("x1", "x2"),
+                style = janusplot_style(text_size = ts, diagonal = "name")),
+      "ggplot"
+    )
+  }
 })
 
-test_that("janusplot text-scale args reject non-positive or invalid values", {
-  d <- make_linear_data(n = 80L)
-  expect_error(janusplot(d, text_scale_diag = 0), class = "rlang_error")
-  expect_error(janusplot(d, text_scale_diag = -1), class = "rlang_error")
-  expect_error(janusplot(d, text_scale_off_diag = "big"),
-               class = "rlang_error")
-  expect_error(janusplot(d, text_scale_off_diag = c(1, 2)),
-               class = "rlang_error")
+test_that("janusplot text_size rejects non-positive or invalid values", {
+  expect_error(janusplot_style(text_size = 0), "text_size")
+  expect_error(janusplot_style(text_size = -1), "text_size")
+  expect_error(janusplot_style(text_size = "big"), "text_size")
+  expect_error(janusplot_style(text_size = c(1, 2)), "text_size")
+  expect_error(janusplot_style(text_size = list(diagonal = 0)), "diagonal")
 })
 
 test_that(".check_parallel_plan informs on sequential plan", {
   skip_if_not_installed("future.apply")
   skip_if_not_installed("future")
+  # The sequential plan has to be installed, not merely requested via
+  # the `future.plan` option: future consults that option only while
+  # initialising its own plan, so setting it afterwards leaves an
+  # already-established plan in place. On a machine whose startup
+  # profile calls future::plan("multisession"), the old
+  # with_options(future.plan = "sequential") wrapper therefore left two
+  # workers active, .check_parallel_plan() correctly stayed silent, and
+  # the expectation failed on ambient state the test believed it
+  # controlled.
   # .throttle = FALSE bypasses rlang's per-session message dedup so
   # the test is deterministic regardless of run order.
-  withr::with_options(
-    list(future.plan = "sequential"),
-    expect_message(
-      janusplot:::.check_parallel_plan(parallel = TRUE, .throttle = FALSE),
-      regexp = "sequential"
-    )
+  old_plan <- future::plan(future::sequential)
+  withr::defer(future::plan(old_plan))
+  expect_message(
+    janusplot:::.check_parallel_plan(parallel = TRUE, .throttle = FALSE),
+    regexp = "sequential"
   )
 })
 
@@ -191,63 +169,62 @@ test_that(".check_parallel_plan is silent when parallel = FALSE", {
 
 test_that("janusplot show_glossary = FALSE returns plot without caption", {
   d <- make_linear_data(n = 80L)
-  p <- janusplot(d, vars = c("x1", "x2"), show_glossary = FALSE)
+  p <- janusplot(d, vars = c("x1", "x2"),
+                 style = janusplot_style(show_glossary = FALSE))
   expect_s3_class(p, "ggplot")
 })
 
 test_that("janusplot show_glossary validation", {
-  d <- make_linear_data(n = 80L)
-  expect_error(janusplot(d, show_glossary = "yes"), class = "rlang_error")
-  expect_error(janusplot(d, show_glossary = NA), class = "rlang_error")
-  expect_error(janusplot(d, show_glossary = c(TRUE, FALSE)),
+  expect_error(janusplot_style(show_glossary = "yes"), class = "rlang_error")
+  expect_error(janusplot_style(show_glossary = NA), class = "rlang_error")
+  expect_error(janusplot_style(show_glossary = c(TRUE, FALSE)),
                class = "rlang_error")
 })
 
-test_that("janusplot glossary_scale accepts positive multipliers", {
+test_that("janusplot glossary size accepts points or NULL", {
   d <- make_linear_data(n = 80L)
   expect_s3_class(janusplot(d, vars = c("x1", "x2"),
-                            glossary_scale = 0.7), "ggplot")
-  expect_s3_class(janusplot(d, vars = c("x1", "x2"),
-                            glossary_scale = 1.5), "ggplot")
+                            style = janusplot_style(
+                              text_size = list(glossary = 6)
+                            )),
+                  "ggplot")
+  p <- janusplot(d, vars = c("x1", "x2"),
+                 style = janusplot_style(text_size = list(glossary = NULL)))
+  expect_null(p$patches$annotation$caption)
 })
 
-test_that("janusplot glossary_scale validation", {
-  d <- make_linear_data(n = 80L)
-  expect_error(janusplot(d, glossary_scale = 0), class = "rlang_error")
-  expect_error(janusplot(d, glossary_scale = -1), class = "rlang_error")
-  expect_error(janusplot(d, glossary_scale = "big"), class = "rlang_error")
-})
-
-test_that(".cell_text_sizes applies diag and off_diag scales independently", {
+test_that(".cell_text_sizes sets the strip and diagonal sizes independently", {
   base <- janusplot:::.cell_text_sizes(4)
-  off2 <- janusplot:::.cell_text_sizes(4, text_scale_off_diag = 2)
-  dia2 <- janusplot:::.cell_text_sizes(4, text_scale_diag = 2)
-  # off_diag scale doubles n_edf / glyph but leaves diag untouched
-  expect_equal(off2$n_edf, base$n_edf * 2)
-  expect_equal(off2$glyph, base$glyph * 2)
-  expect_equal(off2$diag,  base$diag)
-  # diag scale doubles diag but leaves n_edf untouched
-  expect_equal(dia2$diag,  base$diag * 2)
-  expect_equal(dia2$n_edf, base$n_edf)
+  strip2 <- janusplot:::.cell_text_sizes(4, list(strip = 2 * base$pt$strip))
+  diag2  <- janusplot:::.cell_text_sizes(
+    4, list(diagonal = 2 * base$pt$diagonal)
+  )
+  # The strip size doubles n_edf / glyph but leaves diag untouched.
+  expect_equal(strip2$n_edf, base$n_edf * 2)
+  expect_equal(strip2$glyph, base$glyph * 2)
+  expect_equal(strip2$diag,  base$diag)
+  # The diagonal size doubles diag but leaves n_edf untouched.
+  expect_equal(diag2$diag,  base$diag * 2)
+  expect_equal(diag2$n_edf, base$n_edf)
 })
 
-test_that("janusplot with_data = TRUE returns list(plot, data)", {
+test_that("summary(janusplot_fit()) is the per-cell table behind the plot", {
   d <- make_linear_data(n = 100L)
-  out <- janusplot(d, vars = c("x1", "x2", "x3"), with_data = TRUE)
-  expect_named(out, c("plot", "data"))
-  expect_s3_class(out$plot, "ggplot")
-  expect_equal(nrow(out$data), 6L)
+  fit <- janusplot_fit(d, vars = c("x1", "x2", "x3"))
+  tbl <- summary(fit)
+  expect_s3_class(plot(fit), "ggplot")
+  expect_equal(nrow(tbl), 6L)
   expect_true(all(c("var_x", "var_y", "position", "n_used",
-                    "edf", "pvalue", "signif", "dev_exp",
-                    "asymmetry_index",
+                    "edf", "association_p", "association_p_adj", "signif",
+                    "dev_exp", "asymmetry_index",
                     "cor_pearson", "cor_spearman", "cor_kendall",
                     "tie_ratio",
                     "monotonicity_index", "convexity_index",
                     "n_turning_points", "n_inflections",
                     "flat_range_ratio", "shape_category",
                     "shape_code", "shape_archetype",
-                    "shape_monotonic", "shape_linear",
-                    "colour_value") %in%
-                    names(out$data)))
-  expect_true(all(out$data$position %in% c("upper", "lower")))
+                    "shape_monotonic", "shape_linear") %in%
+                    names(tbl)))
+  expect_false(any(c("colour_value", "display") %in% names(tbl)))
+  expect_true(all(tbl$position %in% c("upper", "lower")))
 })

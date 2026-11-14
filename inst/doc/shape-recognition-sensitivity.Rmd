@@ -18,7 +18,7 @@ knitr::opts_chunk$set(
 )
 ```
 
-`janusplot()` assigns every fitted smooth to one of 24 shape
+`janusplot()` assigns every fitted smooth to one of 27 shape
 categories via a `(n_turning_points, n_inflections)` dispatch with
 additional `(monotonicity_index, convexity_index)` disambiguation
 for the monotone cases (see the `janusplot` vignette for the full
@@ -34,47 +34,75 @@ noise level `sigma`, the sweep:
 
 1. Generates `n` points from the noiseless canonical curve on
    `x ∈ [0, 1]`, with `y` normalised to `[0, 1]` so that `sigma` is
-   the fraction of y-range that Gaussian noise contributes — an
+   the fraction of y-range that Gaussian noise contributes -- an
    SNR-comparable scale across shapes.
 2. Fits `mgcv::gam(y ~ s(x), method = "REML")`.
 3. Classifies the fit via `janusplot_shape_metrics()`.
-4. Records correctness at the **fine** (24-category) and
+4. Records correctness at the **fine** (27-category) and
    **archetype** (7-family) levels.
 
 The design factors are orthogonal and replicated. See
 `?janusplot_shape_sensitivity` for the function surface. The 14
 canonical ground-truth shapes cover five of the seven archetypes
 (`chaotic` and `degenerate` have no realistic deterministic
-generator).
+generator). They are the default of the runner's `shapes` argument,
+and any subset of them can be named.
 
 ```{r setup-pkg}
 library(janusplot)
 library(ggplot2)
 
-janusplot_shape_sensitivity_shapes()
+eval(formals(janusplot_shape_sensitivity)$shapes)
 ```
 
 ## Pre-registered hypotheses
 
-The sweep's hypotheses are pinned in
-`simulation/PLAN.md` (Scenario 4):
+Four hypotheses were pinned before running the sweep:
 
 - **H1.** At `n = 500`, `sigma = 0.05`, archetype accuracy
   exceeds 0.90 for every shape.
 - **H2.** Fine-category accuracy exceeds 0.75 at `n = 500`,
   `sigma = 0.05` for monotone + unimodal shapes; wave and multimodal
   tolerate less noise.
-- **H3.** Rippled variants require `n ≥ 200` and `sigma ≤ 0.10`
+- **H3.** Rippled variants require `n >= 200` and `sigma <= 0.10`
   to resolve.
 - **H4.** At `sigma = 0.40`, archetype accuracy collapses below 0.50
   for all but the simplest shapes.
 
+**Verdicts, evaluated against the precomputed demo below (`n = 500`,
+`sigma = 0.05` for H1/H2; the demo's grid runs `sigma` up to 0.40,
+which covers H4):**
+
+- **H1 -- refuted by one shape.** `bimodal`, `concave_up`,
+  `inverted_u`, `u_shape` and `wave` all hit 1.00; `linear_up`
+  reaches only 0.70, because about 30% of its fits are labelled as a
+  curved monotone shape (see the confusion matrix below).
+- **H2 -- partly supported.** `bimodal`, `inverted_u`, `u_shape` and
+  `wave` reach 1.00 at the fine level. `linear_up` (0.70) and
+  `concave_up` (0.63) fall short of 0.75; most `concave_up` misses
+  are `s_shape` or `rippled_monotone`, which stay within the
+  `monotone_curved` archetype. The second half of the hypothesis
+  does not hold in this demo: `wave` and `bimodal` tolerate noise at
+  least as well as the monotone shapes.
+- **H3 -- untestable with the shipped machinery.** No `rippled_*`
+  generator exists among the canonical shapes exercised here, so
+  the hypothesis has no data to be adjudicated against in this
+  vignette.
+- **H4 -- refuted, in the other direction.** At `sigma = 0.40`
+  archetype accuracy stays at 0.60 or above for every shape at every
+  sample size (`wave` drops to 0.80 at `n = 100`) -- well clear of the
+  predicted sub-0.50 collapse. The classifier is markedly more
+  noise-robust than pre-registered.
+
 ## Precomputed demo
 
-The package ships a small-footprint precomputed sweep — 6 shapes
-(one per non-degenerate archetype) × 3 sample sizes × 4 noise levels ×
-30 replicates = 2160 fits — so you can explore the API without
-running the full sweep yourself.
+The package ships a small-footprint precomputed sweep -- 6 shapes
+across 5 of the 7 archetypes (`u_shape` and `inverted_u` both roll
+up to `unimodal`) × 3 sample sizes × 4 noise levels × 30 replicates
+= 2160 fits -- so you can explore the API without running the full
+sweep yourself. It is a `janusplot_sensitivity` data frame, the
+class the runner returns, so `summary()` and `plot()` apply to it
+directly.
 
 ```{r demo-data}
 data("shape_sensitivity_demo")
@@ -83,32 +111,36 @@ str(shape_sensitivity_demo, vec.len = 2)
 
 ### Recovery curves (headline figure)
 
-```{r recovery-curves}
-janusplot_shape_sensitivity_plot(shape_sensitivity_demo,
-                                 "recovery_curves")
+```{r recovery-curves, fig.cap = "Archetype-recovery accuracy against noise level (sigma) for each of the six ground-truth shapes, at each of the three sample sizes.", fig.alt = "Line plot of archetype-recovery accuracy versus sigma, one line per shape, faceted or coloured by sample size; five lines stay high across the noise range and one (linear_up) sits near 0.7 throughout."}
+plot(shape_sensitivity_demo, "recovery_curves")
 ```
 
-Every shape is recovered near-perfectly at low noise; the
-informative picture is where each shape's curve falls off as sigma
-grows. The unimodal and monotone-curved families tolerate more noise
-than the multimodal ones.
+Five of the six shapes are recovered well across the whole noise
+range, including at `sigma = 0.40` (see H4 above): `bimodal`,
+`concave_up`, `inverted_u` and `wave` hold at 1.00 throughout at
+`n = 500`, and `u_shape` only drops to 0.97 at the highest noise
+level. At `n = 100` the highest noise level costs `wave` and
+`concave_up` the most (0.80 and 0.67). `linear_up` is the outlier --
+at `n = 500` it never exceeds 0.73 even at `sigma = 0.05`, so its
+curve is flat and mediocre rather than a high-noise-tolerance decay.
 
 ### Archetype confusion
 
-```{r archetype-confusion, fig.width = 6, fig.height = 5}
-janusplot_shape_sensitivity_plot(shape_sensitivity_demo,
-                                 "confusion_archetype")
+```{r archetype-confusion, fig.width = 6, fig.height = 5, fig.cap = "Confusion matrix of true archetype (rows) against predicted archetype (columns), pooled across all n, sigma and replicates in the demo.", fig.alt = "Archetype confusion matrix with true archetypes on the rows and predicted archetypes on the columns; nearly all mass sits on the diagonal, and linear_up truth splits between monotone_linear and monotone_curved."}
+plot(shape_sensitivity_demo, "confusion_archetype")
 ```
 
-The off-diagonals reveal the classifier's failure modes. A `unimodal`
-truth misclassified as `wave` or `multimodal` means the spline
-invented extra turning points under noise.
+One off-diagonal pattern dominates here. `linear_up` lands in
+`monotone_curved` roughly 30% of the time, because sampling noise on
+a short curve occasionally tips the fitted `monotonicity_index`
+below the monotone-linear cutoff. `wave` is recovered as a wave on
+352 of its 360 replicates; the remaining 8 lose a turning point to
+noise and are labelled `unimodal`.
 
 ### Archetype-level accuracy grid
 
-```{r accuracy-grid}
-janusplot_shape_sensitivity_plot(shape_sensitivity_demo,
-                                 "accuracy_grid")
+```{r accuracy-grid, fig.cap = "Heatmap of archetype-recovery accuracy across the full (n, sigma) design, one panel per shape.", fig.alt = "Grid of heatmap panels, one per ground-truth shape, with sample size on one axis and noise level on the other, cells shaded by archetype-recovery accuracy; five panels are dark (high accuracy) with lighter cells at the highest noise level, and the linear_up panel is uniformly mid-toned."}
+plot(shape_sensitivity_demo, "accuracy_grid")
 ```
 
 Per-shape heatmap of `P(archetype correct)` across the `(n, sigma)`
@@ -119,8 +151,7 @@ sensitivity at one noise level.
 ### Numerical summary
 
 ```{r summary}
-head(janusplot_shape_sensitivity_summary(shape_sensitivity_demo,
-                                         level = "archetype"), 10)
+head(summary(shape_sensitivity_demo, level = "archetype"), 10)
 ```
 
 ## Running your own sweep
@@ -130,35 +161,40 @@ use the full default grid (14 shapes × 4 sample sizes × 5 noise levels
 × 200 reps = 56 000 fits):
 
 ```{r full-sweep, eval = FALSE}
-# Configure parallel execution (optional) — you control the plan.
+# Configure parallel execution (optional) -- you control the plan.
 future::plan(future::multisession, workers = 4L)
 
 res <- janusplot_shape_sensitivity(parallel = TRUE)
 
 # Save for your paper
 saveRDS(res, "shape_sensitivity_full.rds")
-janusplot_shape_sensitivity_plot(res, "recovery_curves")
+plot(res, "recovery_curves")
 ```
 
 ### Custom shape subsets + cutoffs
 
-Every argument is tunable. Below, we rerun only the bimodal/wave
-family under stricter monotonicity thresholds to see whether
-tightening `mono_strong` buys any fine-accuracy improvement for these
-categories.
+Every argument is tunable. `mono_strong` and `curv_low` are only
+read on the monotone dispatch path (`n_turning_points == 0` and
+`n_inflections == 0`), so a worked example needs a monotone shape
+family to actually exercise them -- `linear_up`, `concave_up` and
+`convex_up` below, rather than the wave/multimodal family, where
+these two cutoffs are never consulted. Tightening `mono_strong`
+raises the bar for calling a curve "strictly monotone" (versus
+`s_shape`/rippled), and lowering `curv_low` raises the bar for
+calling it "near-linear" (versus curved).
 
 ```{r custom-subset, eval = FALSE}
 strict <- janusplot_shape_cutoffs(mono_strong = 0.95, curv_low = 0.1)
 
 res_strict <- janusplot_shape_sensitivity(
-  shapes     = c("wave", "bimodal", "bi_wave"),
+  shapes     = c("linear_up", "concave_up", "convex_up"),
   n_grid     = c(200L, 500L),
   sigma_grid = c(0.05, 0.10, 0.20),
   n_rep      = 100L,
   cutoffs    = strict
 )
 
-janusplot_shape_sensitivity_summary(res_strict, level = "fine")
+summary(res_strict, level = "fine")
 ```
 
 ## References
